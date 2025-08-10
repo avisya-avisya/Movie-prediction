@@ -1,0 +1,367 @@
+{
+ "cells": [
+  {
+   "cell_type": "code",
+   "execution_count": 1,
+   "id": "567ea5e7-4687-4f96-8568-13643e18dccb",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "import pandas as pd"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 2,
+   "id": "6bff4096-70f8-4021-b45e-424cbbbb5d9e",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "import numpy as np"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 3,
+   "id": "be6f0adf-f6b3-4bb7-81ce-ad0d15cbeb27",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "from sklearn.model_selection import train_test_split\n",
+    "from sklearn.preprocessing import StandardScaler\n",
+    "from sklearn.feature_extraction.text import CountVectorizer\n",
+    "from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor\n",
+    "from sklearn.linear_model import Ridge\n",
+    "from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 4,
+   "id": "931500f4-f37a-4fa2-b654-fa9be9c93d68",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "import pickle"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 5,
+   "id": "870cd537-b5c1-4299-aa15-6f7f055ef27e",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "file_path = \"movie prediction.csv\""
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 6,
+   "id": "7b4bc2ad-4306-4a76-b9e2-6db34d0adbc0",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "df = pd.read_csv(\"C:/Users/SABARE/Downloads/IMDb Movies India.csv (1)/movie prediction.csv\", encoding='latin1')\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 7,
+   "id": "7c954dd8-c027-4949-8ab5-ae97d69d6b03",
+   "metadata": {},
+   "outputs": [
+    {
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "After dropping missing ratings: (7919, 10)\n"
+     ]
+    }
+   ],
+   "source": [
+    "df = df.dropna(subset=['Rating']).reset_index(drop=True)\n",
+    "print(\"After dropping missing ratings:\", df.shape)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 8,
+   "id": "cb22a646-4099-4c39-bdfb-c54a2f0c7759",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "df['Year_clean'] = df['Year'].astype(str).str.extract(r'(\\d{4})').astype(float)\n",
+    "df['Duration_min'] = df['Duration'].astype(str).str.extract(r'(\\d+)').astype(float)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 9,
+   "id": "ae40b2cf-bcad-4ddd-a961-3602665d8728",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "def clean_votes(x):\n",
+    "    try:\n",
+    "        return int(str(x).replace(',', '').strip())\n",
+    "    except:\n",
+    "        return np.nan\n",
+    "df['Votes_num'] = df['Votes'].apply(clean_votes)\n",
+    "\n",
+    "for col in ['Genre', 'Director', 'Actor 1', 'Actor 2', 'Actor 3']:\n",
+    "    df[col] = df[col].fillna('Unknown').astype(str)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 10,
+   "id": "8f1f21ab-23ef-45b5-93a0-2bdd7280afff",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "df['Genre_list'] = df['Genre'].str.replace('|', ',', regex=False).str.replace('/', ',', regex=False)\n",
+    "df['num_genres'] = df['Genre_list'].apply(lambda x: len([g for g in [i.strip() for i in x.split(',')] if g and g.lower()!='unknown']))\n",
+    "\n",
+    "cv = CountVectorizer(token_pattern=r'[^,]+')\n",
+    "genre_mat = cv.fit_transform(df['Genre_list'].values)\n",
+    "genre_df = pd.DataFrame(genre_mat.toarray(), columns=[f\"genre__{c.strip()}\" for c in cv.get_feature_names_out()])\n",
+    "top_genres = genre_df.sum().sort_values(ascending=False).head(20).index.tolist()\n",
+    "genre_df = genre_df[top_genres].reset_index(drop=True)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 11,
+   "id": "a3e07997-ad12-48a2-8782-34b0f7e10aa8",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "top_directors = df['Director'].value_counts().head(100).index.tolist()\n",
+    "df['Director_clean'] = df['Director'].apply(lambda x: x if x in top_directors else 'Other')\n",
+    "director_dummies = pd.get_dummies(df['Director_clean'], prefix='dir').reset_index(drop=True)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 12,
+   "id": "3e39426b-bc45-41ce-8a8f-3e7cba669615",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "all_actors = pd.concat([df['Actor 1'], df['Actor 2'], df['Actor 3']])\n",
+    "top_actors = all_actors.value_counts().head(200).index.tolist()\n",
+    "\n",
+    "def map_actor(x):\n",
+    "    return x if x in top_actors else 'Other'\n",
+    "\n",
+    "for col in ['Actor 1', 'Actor 2', 'Actor 3']:\n",
+    "    df[col+'_clean'] = df[col].apply(map_actor)\n",
+    "\n",
+    "actors_combined = df['Actor 1_clean'] + ', ' + df['Actor 2_clean'] + ', ' + df['Actor 3_clean']\n",
+    "cv_actors = CountVectorizer(token_pattern=r'[^,]+', max_features=200)\n",
+    "actors_mat = cv_actors.fit_transform(actors_combined.values)\n",
+    "actors_df = pd.DataFrame(actors_mat.toarray(), columns=[f\"actor__{c.strip()}\" for c in cv_actors.get_feature_names_out()])"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 13,
+   "id": "f74e893e-ccfe-4d02-849b-e8e85f52ff9e",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "features_numeric = pd.DataFrame({\n",
+    "    'Year': df['Year_clean'].fillna(df['Year_clean'].median()),\n",
+    "    'Duration': df['Duration_min'].fillna(df['Duration_min'].median()),\n",
+    "    'Votes': df['Votes_num'].fillna(df['Votes_num'].median()),\n",
+    "    'num_genres': df['num_genres']\n",
+    "})"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 14,
+   "id": "f7b3e857-fba7-49e4-962e-888a78e52711",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "X = pd.concat([features_numeric.reset_index(drop=True), genre_df, director_dummies, actors_df], axis=1)\n",
+    "y = df['Rating'].astype(float).reset_index(drop=True)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 15,
+   "id": "c8cdde85-8e60-4c03-b42a-fa982b61d9ac",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 16,
+   "id": "bd17ab14-8ed1-4ac5-a6dc-b3c46566714a",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "numeric_cols = ['Year', 'Duration', 'Votes', 'num_genres']\n",
+    "scaler = StandardScaler()\n",
+    "X_train_scaled = X_train.copy()\n",
+    "X_test_scaled = X_test.copy()\n",
+    "X_train_scaled[numeric_cols] = scaler.fit_transform(X_train[numeric_cols])\n",
+    "X_test_scaled[numeric_cols] = scaler.transform(X_test[numeric_cols])"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 17,
+   "id": "4d347502-d116-46bb-af84-43ac9020828e",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "models = {\n",
+    "    'Ridge': Ridge(alpha=1.0),\n",
+    "    'RandomForest': RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=-1),\n",
+    "    'GradientBoosting': GradientBoostingRegressor(n_estimators=200, random_state=42)\n",
+    "}\n",
+    "\n",
+    "results = {}\n",
+    "for name, model in models.items():\n",
+    "    if name == 'Ridge':\n",
+    "        model.fit(X_train_scaled, y_train)\n",
+    "        preds = model.predict(X_test_scaled)\n",
+    "    else:\n",
+    "        model.fit(X_train, y_train)\n",
+    "        preds = model.predict(X_test)\n",
+    "    mae = mean_absolute_error(y_test, preds)\n",
+    "    rmse = mean_squared_error(y_test, preds) ** 0.5\n",
+    "    r2 = r2_score(y_test, preds)\n",
+    "    results[name] = {'MAE': mae, 'RMSE': rmse, 'R2': r2}\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 18,
+   "id": "4076dfc7-f374-4555-a24d-663b60105ae2",
+   "metadata": {},
+   "outputs": [
+    {
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "\n",
+      "Model Evaluation:\n",
+      "                       MAE      RMSE        R2\n",
+      "GradientBoosting  0.801007  1.058828  0.396971\n",
+      "RandomForest      0.813019  1.082865  0.369281\n",
+      "Ridge             0.934123  1.191494  0.236392\n"
+     ]
+    }
+   ],
+   "source": [
+    "results_df = pd.DataFrame(results).T.sort_values('MAE')\n",
+    "print(\"\\nModel Evaluation:\\n\", results_df)\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 19,
+   "id": "fbe9b08d-a08b-482e-9461-27d0abac5d36",
+   "metadata": {},
+   "outputs": [
+    {
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "\n",
+      "Best Model: GradientBoosting saved as 'best_model.pkl'\n",
+      "Scaler saved as 'scaler.pkl'\n",
+      "Feature columns saved as 'feature_columns.csv'\n"
+     ]
+    }
+   ],
+   "source": [
+    "best_model_name = results_df.index[0]\n",
+    "best_model = models[best_model_name]\n",
+    "pickle.dump(best_model, open('best_model.pkl', 'wb'))\n",
+    "pickle.dump(scaler, open('scaler.pkl', 'wb'))\n",
+    "pd.Series(X.columns).to_csv('feature_columns.csv', index=False)\n",
+    "\n",
+    "print(f\"\\nBest Model: {best_model_name} saved as 'best_model.pkl'\")\n",
+    "print(\"Scaler saved as 'scaler.pkl'\")\n",
+    "print(\"Feature columns saved as 'feature_columns.csv'\")"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 20,
+   "id": "0aef3013-73fc-4dc8-a49c-05b3f5ef7a00",
+   "metadata": {},
+   "outputs": [
+    {
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "\n",
+      "Example Predictions:\n",
+      "    True Rating  Predicted Rating\n",
+      "0          3.3          4.857436\n",
+      "1          5.3          5.319212\n",
+      "2          5.7          5.784154\n",
+      "3          7.2          5.375479\n",
+      "4          3.5          4.654345\n",
+      "5          7.2          5.764783\n",
+      "6          3.8          5.790060\n",
+      "7          6.9          6.568425\n",
+      "8          5.2          5.925288\n",
+      "9          7.4          6.359484\n"
+     ]
+    }
+   ],
+   "source": [
+    "if best_model_name == 'Ridge':\n",
+    "    preds_best = best_model.predict(X_test_scaled)\n",
+    "else:\n",
+    "    preds_best = best_model.predict(X_test)\n",
+    "\n",
+    "example_df = pd.DataFrame({\n",
+    "    'True Rating': y_test[:10].values,\n",
+    "    'Predicted Rating': preds_best[:10]\n",
+    "})\n",
+    "print(\"\\nExample Predictions:\\n\", example_df)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "9e214ae8-43e7-455e-9e5c-12e0e580c2a5",
+   "metadata": {},
+   "outputs": [],
+   "source": []
+  }
+ ],
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python 3 (ipykernel)",
+   "language": "python",
+   "name": "python3"
+  },
+  "language_info": {
+   "codemirror_mode": {
+    "name": "ipython",
+    "version": 3
+   },
+   "file_extension": ".py",
+   "mimetype": "text/x-python",
+   "name": "python",
+   "nbconvert_exporter": "python",
+   "pygments_lexer": "ipython3",
+   "version": "3.13.2"
+  }
+ },
+ "nbformat": 4,
+ "nbformat_minor": 5
+}
